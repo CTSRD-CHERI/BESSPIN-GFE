@@ -1,0 +1,83 @@
+def benchmarkJob = 'cheribsd-gfe-run-fpga-experimental-pipeline'
+properties([
+    copyArtifactPermission(benchmarkJob),
+    parameters([
+        string(name: 'TOOOBA_BRANCH', defaultValue: 'CHERID_eval_Reloaded_objid_lsoq',
+               description: 'Toooba branch to synthesise'),
+        choice(name: 'IMPLEMENTATION', choices: ['bluespec_cheri', 'bluespec_vanilla']),
+        booleanParam(name: 'RUN_BENCHMARKS', defaultValue: true,
+                     description: 'Queue benchmarks after the image is archived'),
+        choice(name: 'CHERIBSD_BRANCH', choices: ['dev-nocloadtags', 'dev']),
+        string(name: 'CHERIBSD_BUILD', defaultValue: '8',
+               description: 'Exact CheriBSD build for the selected branch')
+    ])
+])
+
+def requested = env.TOOOBA_BRANCH != null
+stage('Validate') {
+    // The first build registers parameters without allocating a synthesis agent.
+    if (!requested) {
+        echo 'Parameters registered. Use Build with Parameters to synthesise an image.'
+        return
+    }
+    if (!(params.TOOOBA_BRANCH ==~ /[A-Za-z0-9_][A-Za-z0-9_.@-]*/)) error('Invalid Toooba branch')
+    if (!(params.IMPLEMENTATION in ['bluespec_cheri', 'bluespec_vanilla'])) error('Invalid implementation')
+    if (params.RUN_BENCHMARKS && (!(params.CHERIBSD_BRANCH in ['dev-nocloadtags', 'dev']) ||
+                                  !(params.CHERIBSD_BUILD ==~ /[1-9][0-9]*/))) {
+        error('Automatic benchmarks require an exact CheriBSD build')
+    }
+}
+if (!requested) return
+
+currentBuild.displayName = "#${env.BUILD_NUMBER} ${params.TOOOBA_BRANCH} ${params.IMPLEMENTATION} P3"
+stage('Synthesise P3') {
+    node('vivado2019.1') {
+        deleteDir()
+        try {
+            checkout scm
+            copyArtifacts projectName: 'bsc-build', selector: specific('1662'),
+                          filter: 'bsc-install-*.tar.xz', fingerprintArtifacts: true
+            copyArtifacts projectName: 'riscv-gnu-toolchain/label_exp=focal', selector: lastSuccessful(),
+                          filter: 'riscv-gnu-toolchain.tar.gz', fingerprintArtifacts: true
+            withEnv(["TOOOBA_BRANCH=${params.TOOOBA_BRANCH}",
+                     "IMPLEMENTATION=${params.IMPLEMENTATION}"]) {
+                sh '''
+                    set -eu
+                    bash jenkins/synth-fpga.sh
+                    mkdir fpga-image
+                    output=vivado/soc_bluespec_p3/soc_bluespec_p3.runs/impl_1
+                    cp "$output/design_1.bit" "$output/design_1.ltx" fpga-image/
+                    test -s fpga-image/design_1.bit
+                    test -s fpga-image/design_1.ltx
+                    {
+                        echo "$TOOOBA_BRANCH $IMPLEMENTATION P3"
+                        echo "Toooba commit $(git -C bluespec-processors/P3/Toooba rev-parse HEAD)"
+                        echo "GFE commit $(git rev-parse HEAD)"
+                        echo "Synthesis build $BUILD_URL"
+                        cd fpga-image
+                        sha256sum design_1.bit design_1.ltx
+                    } > fpga-image/synthesis.txt
+                '''
+            }
+            archiveArtifacts artifacts: 'fpga-image/design_1.bit,fpga-image/design_1.ltx,fpga-image/synthesis.txt,ppa_overall.log,vivado/**/*.rpt,vivado/**/*.log',
+                             fingerprint: true
+        } finally {
+            deleteDir()
+        }
+    }
+}
+
+if (params.RUN_BENCHMARKS) {
+    stage('Start benchmarks') {
+        build job: benchmarkJob, wait: false, parameters: [
+            string(name: 'EXPERIMENTS', value: "${params.TOOOBA_BRANCH} ${params.IMPLEMENTATION} P3 All"),
+            string(name: 'SYNTH_SOURCE', value: 'pipeline'),
+            string(name: 'SYNTH_BUILD', value: env.BUILD_NUMBER),
+            string(name: 'CHERIBSD_BRANCH', value: params.CHERIBSD_BRANCH),
+            string(name: 'CHERIBSD_BUILD', value: params.CHERIBSD_BUILD),
+            booleanParam(name: 'RUN_FPGA', value: true),
+            booleanParam(name: 'BOOT_ONLY', value: false),
+            booleanParam(name: 'KEEP_GDB_ATTACHED', value: false)
+        ]
+    }
+}

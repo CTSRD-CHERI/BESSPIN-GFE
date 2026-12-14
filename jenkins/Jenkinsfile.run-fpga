@@ -6,6 +6,8 @@ properties([disableConcurrentBuilds(), parameters([
     choice(name: 'CHERIBSD_BRANCH', choices: ['dev', 'dev-nocloadtags'],
            description: 'CheriBSD image source'),
     string(name: 'CHERIBSD_BUILD', defaultValue: '', description: 'Exact build number or blank for latest successful'),
+    choice(name: 'SYNTH_SOURCE', choices: ['legacy-matrix', 'pipeline'],
+           description: 'Choose the original synthesis matrix or the new synthesis Pipeline'),
     string(name: 'SYNTH_BUILD', defaultValue: '', description: 'Exact synthesis build number or blank for latest successful'),
     booleanParam(name: 'BOOT_ONLY', defaultValue: false,
                  description: 'Probe serial and SSH across debugger exit without running benchmarks.'),
@@ -18,6 +20,7 @@ properties([disableConcurrentBuilds(), parameters([
 def image = params.CHERIBSD_BRANCH ?: 'dev'
 def osBuild = (params.CHERIBSD_BUILD ?: '').trim()
 def synthBuild = (params.SYNTH_BUILD ?: '').trim()
+def pipelineImage = params.SYNTH_SOURCE == 'pipeline'
 def plan = []
 stage('Validate experiments') {
     if (params.KEEP_GDB_ATTACHED && !params.BOOT_ONLY) error('KEEP_GDB_ATTACHED requires BOOT_ONLY')
@@ -39,6 +42,9 @@ stage('Validate experiments') {
         echo "Planned: ${row.join(' ')}"
     }
     if (!plan) error('No experiments selected')
+    if (pipelineImage && (!synthBuild || plan.size() != 1)) {
+        error('A Pipeline image requires an exact synthesis build and one experiment row')
+    }
 }
 if (!params.RUN_FPGA) {
     echo 'Plan only. No artefacts copied or boards allocated.'
@@ -54,7 +60,7 @@ def fetch(String project, String files, boolean flat = false, String targetDir =
 for (int i = 0; i < plan.size(); i++) {
     def (branch, impl, px, benchmark) = plan[i]
     def run = "run-${i+1}"
-    def source = "gfe-synth-experimental/BranchToBuild=${branch},Implementation=${impl},Px=${px}"
+    def source = pipelineImage ? 'gfe-synth-experimental-pipeline' : "gfe-synth-experimental/BranchToBuild=${branch},Implementation=${impl},Px=${px}"
     stage("${run} ${branch} ${impl} ${benchmark}") {
         node('vcu118') {
             try {
@@ -68,7 +74,18 @@ for (int i = 0; i < plan.size(); i++) {
                         git branch: 'main', url: 'https://github.com/CTSRD-CHERI/cheri-evaluation.git',
                             credentialsId: 'ctsrd-jenkins-new-github-api-key'
                     }
-                    fetch(source, 'vivado/soc_*/soc_*.runs/impl_1/design_1.*', true, '', synthBuild)
+                    if (pipelineImage) {
+                        fetch(source, 'fpga-image/design_1.bit,fpga-image/design_1.ltx,fpga-image/synthesis.txt', true, '', synthBuild)
+                        withEnv(["EXPECTED_IMAGE=${branch} ${impl} ${px}"]) {
+                            sh '''
+                                set -eu
+                                test "$(head -n 1 synthesis.txt)" = "$EXPECTED_IMAGE"
+                                tail -n 2 synthesis.txt | sha256sum --check
+                            '''
+                        }
+                    } else {
+                        fetch(source, 'vivado/soc_*/soc_*.runs/impl_1/design_1.*', true, '', synthBuild)
+                    }
                     def abi = impl == 'bluespec_cheri' ? 'riscv64-purecap' : 'riscv64'
                     def variant = impl == 'bluespec_cheri' ? 'CHERI-GFE' : 'GFE'
                     def kernel = "artifacts-${abi}/kernel-${abi}.${variant}-NODEBUG.xz"
@@ -79,7 +96,7 @@ for (int i = 0; i < plan.size(); i++) {
                     if (!params.BOOT_ONLY) fetch('SPEC_RISC-V_Pipeline', '*.tar.xz')
                     fetch('riscv-openocd', 'riscv-openocd-native-linux-noble.tar.xz')
                     withEnv(["BranchToBuild=${branch}", "Implementation=${impl}",
-                             "Px=${px}", "SpecBenchmark=${benchmark}"]) {
+                             "Px=${px}", "SpecBenchmark=${benchmark}", "SYNTH_PROJECT=${source}"]) {
                         sh 'bash jenkins/run-fpga.sh'
                     }
                     if (!params.BOOT_ONLY && (!branch.startsWith('ldh35') || impl == 'bluespec_cheri')) {
@@ -88,7 +105,7 @@ for (int i = 0; i < plan.size(); i++) {
                 }
             } finally {
                 try {
-                    archiveArtifacts artifacts: "${run}/results/**/*.csv,${run}/bsd_boot_log.txt,${run}/experiment.txt", allowEmptyArchive: true
+                    archiveArtifacts artifacts: "${run}/results/**/*.csv,${run}/bsd_boot_log.txt,${run}/experiment.txt,${run}/synthesis.txt", allowEmptyArchive: true
                 } finally {
                     dir(run) { deleteDir() }
                 }

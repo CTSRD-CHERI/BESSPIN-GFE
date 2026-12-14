@@ -12,7 +12,7 @@ export WORKSPACE="$PWD"
         echo "$repo $(git -C "$repo" rev-parse HEAD)"
     done
     echo "CheriBSD ${CHERIBSD_BRANCH:-dev} ${CHERIBSD_BUILD:-latest successful}"
-    echo "Synthesis ${SYNTH_BUILD:-latest successful}"
+    echo "Synthesis ${SYNTH_PROJECT:-gfe-synth-experimental} ${SYNTH_BUILD:-latest successful}"
     sha256sum design_1.bit design_1.ltx kernel-*.xz
 } > experiment.txt
 
