@@ -3,12 +3,24 @@ def example = 'CHERID_eval_Reloaded_objid_lsoq bluespec_cheri P3 All'
 properties([disableConcurrentBuilds(), parameters([
     text(name: 'EXPERIMENTS', defaultValue: example,
          description: 'One row per run: Toooba branch, Implementation, Px, SpecBenchmark (space separated).'),
+    choice(name: 'CHERIBSD_BRANCH', choices: ['dev', 'dev-nocloadtags'],
+           description: 'CheriBSD image source'),
+    string(name: 'CHERIBSD_BUILD', defaultValue: '', description: 'Exact build number or blank for latest successful'),
+    string(name: 'SYNTH_BUILD', defaultValue: '', description: 'Exact synthesis build number or blank for latest successful'),
     booleanParam(name: 'RUN_FPGA', defaultValue: false,
                  description: 'Unchecked prints the plan without acquiring hardware.')
 ])])
 
+def image = params.CHERIBSD_BRANCH ?: 'dev'
+def osBuild = (params.CHERIBSD_BUILD ?: '').trim()
+def synthBuild = (params.SYNTH_BUILD ?: '').trim()
 def plan = []
 stage('Validate experiments') {
+    if (!(image in ['dev', 'dev-nocloadtags'])) error('Invalid CheriBSD branch')
+    for (String number : [osBuild, synthBuild]) {
+        if (number && !(number ==~ /[1-9][0-9]*/)) error('Expected a positive build number')
+    }
+    echo "CheriBSD ${image} ${osBuild ?: 'latest successful'}, synthesis ${synthBuild ?: 'latest successful'}"
     for (String line : (params.EXPERIMENTS ?: example).readLines()) {
         if (!line.trim()) continue
         def row = line.tokenize()
@@ -28,8 +40,9 @@ if (!params.RUN_FPGA) {
     return
 }
 
-def fetch(String project, String files, boolean flat = false, String targetDir = '') {
-    copyArtifacts projectName: project, selector: lastSuccessful(), filter: files,
+def fetch(String project, String files, boolean flat = false, String targetDir = '', String number = '') {
+    def selection = number ? specific(number) : lastSuccessful()
+    copyArtifacts projectName: project, selector: selection, filter: files,
                   flatten: flat, target: targetDir, fingerprintArtifacts: true
 }
 
@@ -50,8 +63,11 @@ for (int i = 0; i < plan.size(); i++) {
                         git branch: 'main', url: 'https://github.com/CTSRD-CHERI/cheri-evaluation.git',
                             credentialsId: 'ctsrd-jenkins-new-github-api-key'
                     }
-                    fetch(source, 'vivado/soc_*/soc_*.runs/impl_1/design_1.*', true)
-                    fetch('CheriBSD-pipeline/dev', 'artifacts-riscv64-hybrid/kernel-riscv64-hybrid.CHERI-GFE-NODEBUG.xz,artifacts-riscv64-purecap/kernel-riscv64-purecap.CHERI-GFE-NODEBUG.xz,artifacts-riscv64/kernel-riscv64.GFE-NODEBUG.xz', true)
+                    fetch(source, 'vivado/soc_*/soc_*.runs/impl_1/design_1.*', true, '', synthBuild)
+                    def abi = impl == 'bluespec_cheri' ? 'riscv64-purecap' : 'riscv64'
+                    def variant = impl == 'bluespec_cheri' ? 'CHERI-GFE' : 'GFE'
+                    def kernel = "artifacts-${abi}/kernel-${abi}.${variant}-NODEBUG.xz"
+                    fetch("CheriBSD-pipeline/${image}", kernel, true, '', osBuild)
                     fetch('BBL/cheri_purecap', 'bbl-gfe-riscv64-purecap,bbl-gfe-riscv64')
                     fetch('Mibench-pipeline', '*riscv*.tar.xz', false, 'benches')
                     fetch('GDB/cheri-14', 'gdb-native-linux.tar.xz')

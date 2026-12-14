@@ -11,7 +11,9 @@ export WORKSPACE="$PWD"
     for repo in . cheribuild cheri-evaluation; do
         echo "$repo $(git -C "$repo" rev-parse HEAD)"
     done
-    sha256sum design_1.bit design_1.ltx
+    echo "CheriBSD ${CHERIBSD_BRANCH:-dev} ${CHERIBSD_BUILD:-latest successful}"
+    echo "Synthesis ${SYNTH_BUILD:-latest successful}"
+    sha256sum design_1.bit design_1.ltx kernel-*.xz
 } > experiment.txt
 
 mkdir -p riscv-gnu-toolchain tools

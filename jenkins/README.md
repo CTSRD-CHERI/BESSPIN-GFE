@@ -31,3 +31,12 @@ Set RUN_FPGA to run rows sequentially. The first failed row stops the build.
 Each run-N archive contains experiment.txt, the boot log and per-suite CSVs
 when available. The manifest records the runner checkout, test repository
 revisions and design hashes. Recover the Toooba revision from synthesis records.
+
+## Repeating a run
+
+CHERIBSD_BRANCH selects dev (default) or dev-nocloadtags. CHERIBSD_BUILD
+and SYNTH_BUILD take positive build numbers, or blank for latest successful.
+Both apply to every row. An unavailable pinned build fails without fallback.
+For the historical comparison use dev-nocloadtags, 8 and 662 respectively
+with the default experiment. The manifest includes the compressed kernel hash.
+Other inputs continue to follow their latest successful builds or main branches.
