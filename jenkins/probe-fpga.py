@@ -28,13 +28,41 @@ def ssh_probe(phase, ip):
         return False
 
 
-def before(serial_console, device):
-    console = serial_console.cheribsd
+def serial_probe(console, phase):
     # Split the marker in the command to distinguish the response from terminal echo.
     console.sendline("printf 'FPGA_PROBE_%s\\n' REPLY")
-    console.expect_exact([MARKER], timeout=5)
-    console.expect_prompt(timeout=5)
-    print(f"Before exit: serial responded at {time.time():.3f}", flush=True)
+    console.expect_exact_ignore_panic([MARKER], timeout=5)
+    console.expect_exact_ignore_panic([r"[PEXPECT\PROMPT]>"], timeout=5)
+    print(f"{phase}: serial responded at {time.time():.3f}", flush=True)
+
+
+def detach(connection):
+    import pexpect
+
+    gdb = connection.gdb
+    print(f"Interrupting GDB to issue detach at {time.time():.3f}", flush=True)
+    gdb.sendintr()
+    gdb.expect_exact("(gdb)", timeout=15)
+    gdb.sendline("detach")
+    # Require GDB's detach confirmation before accepting the next prompt.
+    outcome = gdb.expect([r"\[Inferior .* detached\]", pexpect.TIMEOUT], timeout=15)
+    if outcome != 0:
+        raise RuntimeError("GDB did not confirm detach")
+    gdb.expect_exact("(gdb)", timeout=5)
+    print(f"GDB confirmed detach at {time.time():.3f}", flush=True)
+
+    directory = Path(os.environ["FPGA_PROBE_DIR"])
+    _, ip = (directory / "target").read_text().splitlines()
+    try:
+        serial_probe(connection.serial.cheribsd, "After detach, serial still open")
+    except pexpect.TIMEOUT:
+        print("After detach: serial probe timed out", flush=True)
+    print(f"After detach: SSH responsive={ssh_probe('After detach', ip)}", flush=True)
+
+
+def before(serial_console, device):
+    console = serial_console.cheribsd
+    serial_probe(console, "Before exit")
     console.sendline("ifconfig xae0 | awk '/inet / {print $2}'")
     console.expect([r"(?m)^([0-9]+(?:\.[0-9]+){3})[ \t]*\r?$"], timeout=5)
     ip = console.match.group(1)
@@ -79,6 +107,7 @@ def instrument(path):
         "    import runpy\n"
         '    probe = runpy.run_path(str(Path.cwd() / "jenkins/probe-fpga.py"))\n'
         "    probe['before'](console, tty_info.device)\n"
+        "    probe['detach'](conn)\n"
     )
     path.write_text(source.replace(anchor, hook + anchor))
 
