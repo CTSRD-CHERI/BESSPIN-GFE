@@ -82,7 +82,9 @@ cheribuild/vcu118-run.py --bitfile design_1.bit --ltxfile design_1.ltx \
     --bios "$bios" --kernel "$kernel" --num-cores 2 --benchmark-config \
     "${args[@]}" 2>&1 | tee bsd_boot_log.txt
 if [[ ${BOOT_ONLY:-false} == true ]]; then
-    python3 jenkins/probe-fpga.py --after 2>&1 | tee -a bsd_boot_log.txt
+    if [[ ${KEEP_GDB_ATTACHED:-false} != true ]]; then
+        python3 jenkins/probe-fpga.py --after 2>&1 | tee -a bsd_boot_log.txt
+    fi
     exit 0
 fi
 sleep 60

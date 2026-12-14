@@ -70,7 +70,28 @@ def before(serial_console, device):
     console.expect_prompt(timeout=5)
     directory = Path(os.environ["FPGA_PROBE_DIR"])
     (directory / "target").write_text(f"{device}\n{ip}\n")
-    print(f"Before exit: SSH responsive={ssh_probe('Before exit', ip)}", flush=True)
+    return ip
+
+
+def run_probes(connection, device):
+    ip = before(connection.serial, device)
+    if os.environ.get("KEEP_GDB_ATTACHED") != "true":
+        print(f"Before exit: SSH responsive={ssh_probe('Before exit', ip)}", flush=True)
+        detach(connection)
+        return
+
+    all_passed = True
+    for attempt in range(1, 4):
+        if attempt > 1:
+            time.sleep(15)
+        phase = f"GDB attached, attempt {attempt}/3"
+        serial_probe(connection.serial.cheribsd, phase)
+        passed = ssh_probe(phase, ip)
+        print(f"{phase}: SSH responsive={passed}", flush=True)
+        all_passed = all_passed and passed
+    if not all_passed:
+        raise RuntimeError("One or more SSH checks failed while GDB was attached")
+    print("All three attached SSH checks passed", flush=True)
 
 
 def after():
@@ -107,8 +128,7 @@ def instrument(path):
     hook = (
         "    import runpy\n"
         '    probe = runpy.run_path(str(Path.cwd() / "jenkins/probe-fpga.py"))\n'
-        "    probe['before'](console, tty_info.device)\n"
-        "    probe['detach'](conn)\n"
+        "    probe['run_probes'](conn, tty_info.device)\n"
     )
     path.write_text(source.replace(anchor, hook + anchor))
 
