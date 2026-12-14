@@ -1,4 +1,4 @@
-"""Boot-only probes around the existing vcu118-run.py process exit."""
+"""Run benchmarks or diagnostics while vcu118-run.py owns the board."""
 
 import os
 from pathlib import Path
@@ -75,6 +75,13 @@ def before(serial_console, device):
 
 def run_probes(connection, device):
     ip = before(connection.serial, device)
+    if os.environ.get("BOOT_ONLY") != "true":
+        if not ssh_probe("Benchmark readiness", ip):
+            raise RuntimeError("FPGA did not complete the SSH readiness check")
+        print("Running benchmark uploads and tests with GDB attached", flush=True)
+        subprocess.run(["bash", "jenkins/run-fpga-benchmarks.sh", ip], check=True)
+        return
+
     if os.environ.get("KEEP_GDB_ATTACHED") != "true":
         print(f"Before exit: SSH responsive={ssh_probe('Before exit', ip)}", flush=True)
         detach(connection)

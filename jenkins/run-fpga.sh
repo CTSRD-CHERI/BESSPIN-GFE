@@ -43,8 +43,6 @@ case "$BranchToBuild" in
     cheri-cloadtags-wedge-debug) TRAIN=true; BENCHES=all_cheri ;;
     ldh35*) TRAIN=''; BENCHES=none ;;
 esac
-regex=$SpecBenchmark
-if [[ $regex == All ]]; then regex='.*'; fi
 
 prepare_suite() {
     local abi=$1 suffix=$2 dir="spec2006_$1"
@@ -74,10 +72,9 @@ done
 args+=(--test-command="echo >> /root/.ssh/authorized_keys"
        --test-command="sysctl security.cheri.runtime_revocation_async=1"
        --test-command="sysctl security.cheri.runtime_revocation_default=1")
-if [[ ${BOOT_ONLY:-false} == true ]]; then
-    export FPGA_PROBE_KEY="$keydir/key" FPGA_PROBE_DIR="$keydir"
-    python3 jenkins/probe-fpga.py --instrument cheribuild/vcu118-run.py
-fi
+export FPGA_PROBE_KEY="$keydir/key" FPGA_PROBE_DIR="$keydir"
+export TRAIN BENCHES
+python3 jenkins/probe-fpga.py --instrument cheribuild/vcu118-run.py
 cheribuild/vcu118-run.py --bitfile design_1.bit --ltxfile design_1.ltx \
     --bios "$bios" --kernel "$kernel" --num-cores 2 --benchmark-config \
     "${args[@]}" 2>&1 | tee bsd_boot_log.txt
@@ -86,31 +83,4 @@ if [[ ${BOOT_ONLY:-false} == true ]]; then
         python3 jenkins/probe-fpga.py --after 2>&1 | tee -a bsd_boot_log.txt
     fi
     exit 0
-fi
-sleep 60
-ip=$(grep -oP 'bound to \K[0-9]+(\.[0-9]+){3}' bsd_boot_log.txt | tail -1)
-[[ -n $ip ]]
-remote="root@$ip"
-opts=(-i "$keydir/key" -o IdentitiesOnly=yes -o BatchMode=yes
-      -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$keydir/known_hosts")
-run_suite() {
-    local dir=${1##*/} command=$2
-    scp "${opts[@]}" -r "$1" "$remote:/tmp/"
-    ssh "${opts[@]}" "$remote" "cd /tmp/$dir && $command"
-    mkdir -p "results/$dir"
-    scp "${opts[@]}" "$remote:/tmp/$dir/*.csv" "results/$dir/"
-    ssh "${opts[@]}" "$remote" "rm -rf /tmp/$dir"
-}
-spec="export TRAIN='$TRAIN' REF='' && sh runspecinttest.sh"
-if [[ $BENCHES == all ]]; then
-    run_suite spec2006_riscv "$spec riscv64 0 '$regex'"
-fi
-if [[ $Implementation == bluespec_cheri ]]; then
-    run_suite spec2006_cheri "export _RUNTIME_QUARANTINE_DENOMINATOR=4 && $spec cheri128 0 '$regex'"
-fi
-if [[ $BENCHES == all ]]; then
-    run_suite benches/riscv './run_all.sh native'
-fi
-if [[ $BENCHES != none && $Implementation == bluespec_cheri ]]; then
-    run_suite benches/cheri './run_all.sh native'
 fi
