@@ -1,0 +1,77 @@
+// One row per experiment. Bootstrap builds only register parameters.
+def example = 'CHERID_eval_Reloaded_objid_lsoq bluespec_cheri P3 All'
+properties([disableConcurrentBuilds(), parameters([
+    text(name: 'EXPERIMENTS', defaultValue: example,
+         description: 'One row per run: Toooba branch, Implementation, Px, SpecBenchmark (space separated).'),
+    booleanParam(name: 'RUN_FPGA', defaultValue: false,
+                 description: 'Unchecked prints the plan without acquiring hardware.')
+])])
+
+def plan = []
+stage('Validate experiments') {
+    for (String line : (params.EXPERIMENTS ?: example).readLines()) {
+        if (!line.trim()) continue
+        def row = line.tokenize()
+        if (row.size() != 4 || !(row[0] ==~ /[A-Za-z0-9_][A-Za-z0-9_.@-]*/) ||
+            !(row[1] in ['bluespec_cheri','bluespec_vanilla']) || row[2] != 'P3' ||
+            !(row[3] in ['All','401.bzip2','445.gobmk','456.hmmer','458.sjeng',
+                         '462.libquantum','464.h264ref','471.omnetpp','473.astar','483.xalancbmk'])) {
+            error("Invalid experiment row: ${line}")
+        }
+        plan.add(row)
+        echo "Planned: ${row.join(' ')}"
+    }
+    if (!plan) error('No experiments selected')
+}
+if (!params.RUN_FPGA) {
+    echo 'Plan only. No artefacts copied or boards allocated.'
+    return
+}
+
+def fetch(String project, String files, boolean flat = false, String targetDir = '') {
+    copyArtifacts projectName: project, selector: lastSuccessful(), filter: files,
+                  flatten: flat, target: targetDir, fingerprintArtifacts: true
+}
+
+for (int i = 0; i < plan.size(); i++) {
+    def (branch, impl, px, benchmark) = plan[i]
+    def run = "run-${i+1}"
+    def source = "gfe-synth-experimental/BranchToBuild=${branch},Implementation=${impl},Px=${px}"
+    stage("${run} ${branch} ${impl} ${benchmark}") {
+        node('vcu118') {
+            try {
+                dir(run) {
+                    deleteDir()
+                    checkout scm
+                    dir('cheribuild') {
+                        git branch: 'main', url: 'https://github.com/CTSRD-CHERI/cheribuild.git'
+                    }
+                    dir('cheri-evaluation') {
+                        git branch: 'main', url: 'https://github.com/CTSRD-CHERI/cheri-evaluation.git',
+                            credentialsId: 'ctsrd-jenkins-new-github-api-key'
+                    }
+                    fetch(source, 'vivado/soc_*/soc_*.runs/impl_1/design_1.*', true)
+                    fetch('CheriBSD-pipeline/dev', 'artifacts-riscv64-hybrid/kernel-riscv64-hybrid.CHERI-GFE-NODEBUG.xz,artifacts-riscv64-purecap/kernel-riscv64-purecap.CHERI-GFE-NODEBUG.xz,artifacts-riscv64/kernel-riscv64.GFE-NODEBUG.xz', true)
+                    fetch('BBL/cheri_purecap', 'bbl-gfe-riscv64-purecap,bbl-gfe-riscv64')
+                    fetch('Mibench-pipeline', '*riscv*.tar.xz', false, 'benches')
+                    fetch('GDB/cheri-14', 'gdb-native-linux.tar.xz')
+                    fetch('SPEC_RISC-V_Pipeline', '*.tar.xz')
+                    fetch('riscv-openocd', 'riscv-openocd-native-linux-noble.tar.xz')
+                    withEnv(["BranchToBuild=${branch}", "Implementation=${impl}",
+                             "Px=${px}", "SpecBenchmark=${benchmark}"]) {
+                        sh 'bash jenkins/run-fpga.sh'
+                    }
+                    if (!branch.startsWith('ldh35') || impl == 'bluespec_cheri') {
+                        sh 'ls results/*/*.csv'
+                    }
+                }
+            } finally {
+                try {
+                    archiveArtifacts artifacts: "${run}/results/**/*.csv,${run}/bsd_boot_log.txt,${run}/experiment.txt", allowEmptyArchive: true
+                } finally {
+                    dir(run) { deleteDir() }
+                }
+            }
+        }
+    }
+}
