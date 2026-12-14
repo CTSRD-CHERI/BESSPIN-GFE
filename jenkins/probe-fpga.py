@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -33,11 +32,11 @@ def before(serial_console, device):
     console = serial_console.cheribsd
     # Split the marker in the command to distinguish the response from terminal echo.
     console.sendline("printf 'FPGA_PROBE_%s\\n' REPLY")
-    console.expect_exact(MARKER, timeout=5)
+    console.expect_exact([MARKER], timeout=5)
     console.expect_prompt(timeout=5)
     print(f"Before exit: serial responded at {time.time():.3f}", flush=True)
     console.sendline("ifconfig xae0 | awk '/inet / {print $2}'")
-    console.expect(r"(?m)^([0-9]+(?:\.[0-9]+){3})\s*$", timeout=5)
+    console.expect([r"(?m)^([0-9]+(?:\.[0-9]+){3})[ \t]*\r?$"], timeout=5)
     ip = console.match.group(1)
     console.expect_prompt(timeout=5)
     directory = Path(os.environ["FPGA_PROBE_DIR"])
