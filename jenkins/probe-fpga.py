@@ -7,6 +7,7 @@ import sys
 import time
 
 MARKER = "FPGA_PROBE_REPLY"
+SSH_TIMEOUT_SECONDS = 120
 
 
 def ssh_probe(phase, ip):
@@ -15,16 +16,16 @@ def ssh_probe(phase, ip):
     try:
         result = subprocess.run(
             ["ssh", "-i", str(key), "-o", "BatchMode=yes",
-             "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=5",
+             "-o", "IdentitiesOnly=yes", "-o", f"ConnectTimeout={SSH_TIMEOUT_SECONDS}",
              "-o", "StrictHostKeyChecking=accept-new",
              "-o", f"UserKnownHostsFile={key.parent / 'known_hosts'}",
              f"root@{ip}", "echo FPGA_PROBE_SSH_OK"],
-            timeout=8,
+            timeout=SSH_TIMEOUT_SECONDS,
             check=False,
         )
         return result.returncode == 0
     except subprocess.TimeoutExpired:
-        print(f"{phase} SSH probe timed out", flush=True)
+        print(f"{phase} SSH probe timed out after {SSH_TIMEOUT_SECONDS} seconds", flush=True)
         return False
 
 
