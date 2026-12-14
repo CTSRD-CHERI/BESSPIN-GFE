@@ -7,6 +7,8 @@ properties([disableConcurrentBuilds(), parameters([
            description: 'CheriBSD image source'),
     string(name: 'CHERIBSD_BUILD', defaultValue: '', description: 'Exact build number or blank for latest successful'),
     string(name: 'SYNTH_BUILD', defaultValue: '', description: 'Exact synthesis build number or blank for latest successful'),
+    booleanParam(name: 'BOOT_ONLY', defaultValue: false,
+                 description: 'Probe serial and SSH across debugger exit without running benchmarks.'),
     booleanParam(name: 'RUN_FPGA', defaultValue: false,
                  description: 'Unchecked prints the plan without acquiring hardware.')
 ])])
@@ -69,15 +71,15 @@ for (int i = 0; i < plan.size(); i++) {
                     def kernel = "artifacts-${abi}/kernel-${abi}.${variant}-NODEBUG.xz"
                     fetch("CheriBSD-pipeline/${image}", kernel, true, '', osBuild)
                     fetch('BBL/cheri_purecap', 'bbl-gfe-riscv64-purecap,bbl-gfe-riscv64')
-                    fetch('Mibench-pipeline', '*riscv*.tar.xz', false, 'benches')
+                    if (!params.BOOT_ONLY) fetch('Mibench-pipeline', '*riscv*.tar.xz', false, 'benches')
                     fetch('GDB/cheri-14', 'gdb-native-linux.tar.xz')
-                    fetch('SPEC_RISC-V_Pipeline', '*.tar.xz')
+                    if (!params.BOOT_ONLY) fetch('SPEC_RISC-V_Pipeline', '*.tar.xz')
                     fetch('riscv-openocd', 'riscv-openocd-native-linux-noble.tar.xz')
                     withEnv(["BranchToBuild=${branch}", "Implementation=${impl}",
                              "Px=${px}", "SpecBenchmark=${benchmark}"]) {
                         sh 'bash jenkins/run-fpga.sh'
                     }
-                    if (!branch.startsWith('ldh35') || impl == 'bluespec_cheri') {
+                    if (!params.BOOT_ONLY && (!branch.startsWith('ldh35') || impl == 'bluespec_cheri')) {
                         sh 'ls results/*/*.csv'
                     }
                 }

@@ -1,0 +1,91 @@
+"""Boot-only probes around the existing vcu118-run.py process exit."""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+MARKER = "FPGA_PROBE_REPLY"
+
+
+def ssh_probe(phase, ip):
+    print(f"{phase} SSH probe at {time.time():.3f}", flush=True)
+    key = Path(os.environ["FPGA_PROBE_KEY"])
+    try:
+        result = subprocess.run(
+            ["ssh", "-i", str(key), "-o", "BatchMode=yes",
+             "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=5",
+             "-o", "StrictHostKeyChecking=accept-new",
+             "-o", f"UserKnownHostsFile={key.parent / 'known_hosts'}",
+             f"root@{ip}", "echo FPGA_PROBE_SSH_OK"],
+            timeout=8,
+            check=False,
+        )
+        return result.returncode == 0
+    except subprocess.TimeoutExpired:
+        print(f"{phase} SSH probe timed out", flush=True)
+        return False
+
+
+def before(serial_console, device):
+    console = serial_console.cheribsd
+    # Split the marker in the command to distinguish the response from terminal echo.
+    console.sendline("printf 'FPGA_PROBE_%s\\n' REPLY")
+    console.expect_exact(MARKER, timeout=5)
+    console.expect_prompt(timeout=5)
+    print(f"Before exit: serial responded at {time.time():.3f}", flush=True)
+    console.sendline("ifconfig xae0 | awk '/inet / {print $2}'")
+    console.expect(r"(?m)^([0-9]+(?:\.[0-9]+){3})\s*$", timeout=5)
+    ip = console.match.group(1)
+    console.expect_prompt(timeout=5)
+    directory = Path(os.environ["FPGA_PROBE_DIR"])
+    (directory / "target").write_text(f"{device}\n{ip}\n")
+    print(f"Before exit: SSH responsive={ssh_probe('Before exit', ip)}", flush=True)
+
+
+def after():
+    from concurrent.futures import ThreadPoolExecutor
+    import serial
+
+    directory = Path(os.environ["FPGA_PROBE_DIR"])
+    device, ip = (directory / "target").read_text().splitlines()
+    print(f"Runner exited. Probing at {time.time():.3f}", flush=True)
+    serial_ok = False
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ssh = pool.submit(ssh_probe, "After exit", ip)
+        try:
+            with serial.Serial(device, 115200, timeout=0.2) as port:
+                port.write(b"\rprintf 'FPGA_PROBE_%s\\n' REPLY\r")
+                response = bytearray()
+                deadline = time.monotonic() + 6
+                while time.monotonic() < deadline and MARKER.encode() not in response:
+                    response.extend(port.read(256))
+                serial_ok = MARKER.encode() in response
+        except serial.SerialException as error:
+            print(f"After exit: serial device error: {error}", flush=True)
+        print(f"After exit: serial responsive={serial_ok} at {time.time():.3f}", flush=True)
+        ssh_ok = ssh.result()
+        print(f"After exit: SSH responsive={ssh_ok}", flush=True)
+    return 0 if serial_ok and ssh_ok else 1
+
+
+def instrument(path):
+    source = path.read_text()
+    anchor = "    # Finally interact with the console (if possible)"
+    if source.count(anchor) != 1:
+        raise RuntimeError("Could not locate the normal vcu118-run.py exit path")
+    hook = (
+        "    import runpy\n"
+        '    probe = runpy.run_path(str(Path.cwd() / "jenkins/probe-fpga.py"))\n'
+        "    probe['before'](console, tty_info.device)\n"
+    )
+    path.write_text(source.replace(anchor, hook + anchor))
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--instrument":
+        instrument(Path(sys.argv[2]))
+    elif sys.argv[1] == "--after":
+        sys.exit(after())

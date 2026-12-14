@@ -54,8 +54,10 @@ prepare_suite() {
     (cd "$dir" && sh preparespecint.sh)
     tar -C "benches/$abi" -xf benches/*"$suffix".tar.xz
 }
-if [[ $BENCHES == all ]]; then prepare_suite riscv riscv64; fi
-if [[ $Implementation == bluespec_cheri ]]; then prepare_suite cheri purecap; fi
+if [[ ${BOOT_ONLY:-false} != true ]]; then
+    if [[ $BENCHES == all ]]; then prepare_suite riscv riscv64; fi
+    if [[ $Implementation == bluespec_cheri ]]; then prepare_suite cheri purecap; fi
+fi
 
 # Install a temporary key in the newly booted test image.
 keydir=$(mktemp -d)
@@ -72,9 +74,17 @@ done
 args+=(--test-command="echo >> /root/.ssh/authorized_keys"
        --test-command="sysctl security.cheri.runtime_revocation_async=1"
        --test-command="sysctl security.cheri.runtime_revocation_default=1")
+if [[ ${BOOT_ONLY:-false} == true ]]; then
+    export FPGA_PROBE_KEY="$keydir/key" FPGA_PROBE_DIR="$keydir"
+    python3 jenkins/probe-fpga.py --instrument cheribuild/vcu118-run.py
+fi
 cheribuild/vcu118-run.py --bitfile design_1.bit --ltxfile design_1.ltx \
     --bios "$bios" --kernel "$kernel" --num-cores 2 --benchmark-config \
     "${args[@]}" 2>&1 | tee bsd_boot_log.txt
+if [[ ${BOOT_ONLY:-false} == true ]]; then
+    python3 jenkins/probe-fpga.py --after 2>&1 | tee -a bsd_boot_log.txt
+    exit 0
+fi
 sleep 60
 ip=$(grep -oP 'bound to \K[0-9]+(\.[0-9]+){3}' bsd_boot_log.txt | tail -1)
 [[ -n $ip ]]
