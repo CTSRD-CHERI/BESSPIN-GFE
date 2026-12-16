@@ -59,10 +59,16 @@ stage('Synthesise P3') {
                     } > fpga-image/synthesis.txt
                 '''
             }
-            archiveArtifacts artifacts: 'fpga-image/design_1.bit,fpga-image/design_1.ltx,fpga-image/synthesis.txt,ppa_overall.log,vivado/**/*.rpt,vivado/**/*.log',
+            archiveArtifacts artifacts: 'fpga-image/design_1.bit,fpga-image/design_1.ltx,fpga-image/synthesis.txt',
                              fingerprint: true
         } finally {
-            deleteDir()
+            try {
+                // Vivado writes synth_1/runme.log and impl_1/runme.log under vivado/.
+                archiveArtifacts artifacts: 'ppa_overall.log,vivado/**/*.rpt,vivado/**/*.log',
+                                 allowEmptyArchive: true, fingerprint: true
+            } finally {
+                deleteDir()
+            }
         }
     }
 }
