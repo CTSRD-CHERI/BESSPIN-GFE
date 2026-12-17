@@ -1,3 +1,5 @@
+#!/usr/bin/env groovy
+
 def benchmarkJob = 'cheribsd-gfe-run-fpga-experimental-pipeline'
 properties([
     copyArtifactPermission(benchmarkJob),
@@ -20,14 +22,20 @@ stage('Validate') {
         echo 'Parameters registered. Use Build with Parameters to synthesise an image.'
         return
     }
-    if (!(params.TOOOBA_BRANCH ==~ /[A-Za-z0-9_][A-Za-z0-9_.@-]*/)) error('Invalid Toooba branch')
-    if (!(params.IMPLEMENTATION in ['bluespec_cheri', 'bluespec_vanilla'])) error('Invalid implementation')
-    if (params.RUN_BENCHMARKS && (!(params.CHERIBSD_BRANCH in ['dev-nocloadtags', 'dev']) ||
-                                  !(params.CHERIBSD_BUILD ==~ /[1-9][0-9]*/))) {
+    if (!(params.TOOOBA_BRANCH ==~ /[A-Za-z0-9_][A-Za-z0-9_.@-]*/)) {
+        error('Invalid Toooba branch')
+    }
+    if (!(params.IMPLEMENTATION in ['bluespec_cheri', 'bluespec_vanilla'])) {
+        error('Invalid implementation')
+    }
+    def validCheriBSD = params.CHERIBSD_BRANCH in ['dev-nocloadtags', 'dev']
+    if (params.RUN_BENCHMARKS && (!validCheriBSD || !(params.CHERIBSD_BUILD ==~ /[1-9][0-9]*/))) {
         error('Automatic benchmarks require an exact CheriBSD build')
     }
 }
-if (!requested) return
+if (!requested) {
+    return
+}
 
 currentBuild.displayName = "#${env.BUILD_NUMBER} ${params.TOOOBA_BRANCH} ${params.IMPLEMENTATION} P3"
 stage('Synthesise P3') {
@@ -41,7 +49,7 @@ stage('Synthesise P3') {
                           filter: 'riscv-gnu-toolchain.tar.gz', fingerprintArtifacts: true
             withEnv(["TOOOBA_BRANCH=${params.TOOOBA_BRANCH}",
                      "IMPLEMENTATION=${params.IMPLEMENTATION}"]) {
-                sh '''
+                sh label: 'Build and package the FPGA image', script: '''
                     set -eu
                     bash jenkins/synth-fpga.sh
                     mkdir fpga-image
@@ -59,13 +67,18 @@ stage('Synthesise P3') {
                     } > fpga-image/synthesis.txt
                 '''
             }
-            archiveArtifacts artifacts: 'fpga-image/design_1.bit,fpga-image/design_1.ltx,fpga-image/synthesis.txt',
-                             fingerprint: true
+            archiveArtifacts(
+                artifacts: 'fpga-image/design_1.bit,fpga-image/design_1.ltx,fpga-image/synthesis.txt',
+                fingerprint: true
+            )
         } finally {
             try {
                 // Vivado writes synth_1/runme.log and impl_1/runme.log under vivado/.
-                archiveArtifacts artifacts: 'ppa_overall.log,vivado/**/*.rpt,vivado/**/*.log',
-                                 allowEmptyArchive: true, fingerprint: true
+                archiveArtifacts(
+                    artifacts: 'ppa_overall.log,vivado/**/*.rpt,vivado/**/*.log',
+                    allowEmptyArchive: true,
+                    fingerprint: true
+                )
             } finally {
                 deleteDir()
             }
@@ -75,15 +88,19 @@ stage('Synthesise P3') {
 
 if (params.RUN_BENCHMARKS) {
     stage('Start benchmarks') {
-        build job: benchmarkJob, wait: false, parameters: [
-            string(name: 'EXPERIMENTS', value: "${params.TOOOBA_BRANCH} ${params.IMPLEMENTATION} P3 All"),
-            string(name: 'SYNTH_SOURCE', value: 'pipeline'),
-            string(name: 'SYNTH_BUILD', value: env.BUILD_NUMBER),
-            string(name: 'CHERIBSD_BRANCH', value: params.CHERIBSD_BRANCH),
-            string(name: 'CHERIBSD_BUILD', value: params.CHERIBSD_BUILD),
-            booleanParam(name: 'RUN_FPGA', value: true),
-            booleanParam(name: 'BOOT_ONLY', value: false),
-            booleanParam(name: 'KEEP_GDB_ATTACHED', value: false)
-        ]
+        build(
+            job: benchmarkJob,
+            wait: false,
+            parameters: [
+                string(name: 'EXPERIMENTS', value: "${params.TOOOBA_BRANCH} ${params.IMPLEMENTATION} P3 All"),
+                string(name: 'SYNTH_SOURCE', value: 'pipeline'),
+                string(name: 'SYNTH_BUILD', value: env.BUILD_NUMBER),
+                string(name: 'CHERIBSD_BRANCH', value: params.CHERIBSD_BRANCH),
+                string(name: 'CHERIBSD_BUILD', value: params.CHERIBSD_BUILD),
+                booleanParam(name: 'RUN_FPGA', value: true),
+                booleanParam(name: 'BOOT_ONLY', value: false),
+                booleanParam(name: 'KEEP_GDB_ATTACHED', value: false)
+            ]
+        )
     }
 }
