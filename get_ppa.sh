@@ -22,6 +22,17 @@ cd $BASE_DIR/vivado
 vivado -mode batch $vivado_project -source $BASE_DIR/tcl/get_ppa.tcl > get_ppa.log
 err_msg $? "Vivado ppa extraction failed"
 
+# Some designs do not contain a tagController. Ignore only grep's no-match status.
+print_optional_tag_controller_row() {
+    local status
+    grep "$1" "$2" || {
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            exit "$status"
+        fi
+    }
+}
+
 echo "Power:"
 echo "-----"
 
@@ -34,7 +45,7 @@ echo "Hierarchical (selecting relevant entries):"
 grep -B 1 -A 1 "| Name.*Logic (W)" power_report.log
 grep "| design_1 " power_report.log
 grep "| *ssith_processor_0 " power_report.log
-grep "| *tagController_tmp_tagCon " power_report.log
+print_optional_tag_controller_row "| *tagController_tmp_tagCon " power_report.log
 
 echo
 echo
@@ -65,4 +76,4 @@ echo "Hierarchical (selecting relevant entries):"
 grep -B 1 -A 1 "| *Instance" util_report_hier.log
 grep "| design_1 " util_report_hier.log
 grep "| *ssith_processor_0 " util_report_hier.log
-grep "| *tagController" util_report_hier.log
+print_optional_tag_controller_row "| *tagController" util_report_hier.log
