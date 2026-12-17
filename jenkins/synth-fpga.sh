@@ -42,5 +42,5 @@ make -C "$src" compile_synth -j2
 memory=()
 if [[ $branch == mem_versions ]]; then memory=(--mem-size=0xb9000000); fi
 nice ./setup_soc_project.sh "${memory[@]}" "$processor"
-nice ./build.sh "$processor"
+GFE_REPORT_CONGESTION=1 nice ./build.sh "$processor"
 nice ./get_ppa.sh "$processor" | tee ppa_overall.log
