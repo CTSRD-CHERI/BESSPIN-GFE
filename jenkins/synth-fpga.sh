@@ -22,17 +22,6 @@ case "$IMPLEMENTATION" in
 esac
 core=bluespec-processors/P3/Toooba
 branch=${TOOOBA_BRANCH%%@*}
-git check-ref-format "refs/heads/$branch"
-git submodule update --init --force -- "$core"
-remote=origin
-if [[ $TOOOBA_BRANCH == *@* ]]; then
-    owner=${TOOOBA_BRANCH#*@}
-    [[ $owner =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]]
-    remote="https://github.com/$owner/Toooba.git"
-fi
-git -C "$core" fetch "$remote" "refs/heads/$branch"
-git -C "$core" checkout --detach FETCH_HEAD
-git -C "$core" log -1 --oneline
 git -C "$core" submodule update --init --recursive
 src="$core/src_SSITH_P3"
 make -C "$src" full_clean

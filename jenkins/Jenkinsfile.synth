@@ -6,6 +6,10 @@ properties([
     parameters([
         string(name: 'TOOOBA_BRANCH', defaultValue: 'CHERID_eval_Reloaded_objid_lsoq',
                description: 'Toooba branch to synthesise'),
+        string(name: 'TOOOBA_REPOSITORY', defaultValue: '', trim: true,
+               description: 'Optional GitHub OWNER/REPO. Blank uses CTSRD-CHERI/Toooba or the branch@owner shorthand.'),
+        string(name: 'TOOOBA_CREDENTIAL_ID', defaultValue: '', trim: true,
+               description: 'Optional Jenkins username/password credential ID. Use the GitHub token as its password.'),
         choice(name: 'IMPLEMENTATION', choices: ['bluespec_cheri', 'bluespec_vanilla']),
         booleanParam(name: 'RUN_BENCHMARKS', defaultValue: true,
                      description: 'Queue benchmarks after the image is archived'),
@@ -16,6 +20,8 @@ properties([
 ])
 
 def requested = env.TOOOBA_BRANCH != null
+def tooobaRepository = params.TOOOBA_REPOSITORY ?: ''
+def tooobaCredentialId = params.TOOOBA_CREDENTIAL_ID ?: ''
 stage('Validate') {
     // The first build registers parameters without allocating a synthesis agent.
     if (!requested) {
@@ -24,6 +30,15 @@ stage('Validate') {
     }
     if (!(params.TOOOBA_BRANCH ==~ /[A-Za-z0-9_][A-Za-z0-9_.@-]*/)) {
         error('Invalid Toooba branch')
+    }
+    if (tooobaRepository && !(tooobaRepository ==~ /[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*/)) {
+        error('Toooba repository must be a GitHub OWNER/REPO')
+    }
+    if (tooobaRepository && params.TOOOBA_BRANCH.contains('@')) {
+        error('Use a plain branch name when setting TOOOBA_REPOSITORY')
+    }
+    if (tooobaCredentialId && !tooobaRepository) {
+        error('Set TOOOBA_REPOSITORY when selecting a credential')
     }
     if (!(params.IMPLEMENTATION in ['bluespec_cheri', 'bluespec_vanilla'])) {
         error('Invalid implementation')
@@ -43,6 +58,18 @@ stage('Synthesise P3') {
         deleteDir()
         try {
             checkout scm
+            withEnv(["TOOOBA_BRANCH=${params.TOOOBA_BRANCH}",
+                     "TOOOBA_REPOSITORY=${tooobaRepository}"]) {
+                if (tooobaCredentialId) {
+                    withCredentials([usernamePassword(credentialsId: tooobaCredentialId,
+                                                      usernameVariable: 'TOOOBA_GITHUB_USER',
+                                                      passwordVariable: 'TOOOBA_GITHUB_TOKEN')]) {
+                        sh label: 'Fetch private Toooba branch', script: 'bash jenkins/fetch-toooba.sh'
+                    }
+                } else {
+                    sh label: 'Fetch Toooba branch', script: 'bash jenkins/fetch-toooba.sh'
+                }
+            }
             copyArtifacts projectName: 'bsc-build', selector: specific('1662'),
                           filter: 'bsc-install-*.tar.xz', fingerprintArtifacts: true
             copyArtifacts projectName: 'riscv-gnu-toolchain/label_exp=focal', selector: lastSuccessful(),
@@ -59,6 +86,7 @@ stage('Synthesise P3') {
                     test -s fpga-image/design_1.ltx
                     {
                         echo "$TOOOBA_BRANCH $IMPLEMENTATION P3"
+                        echo "Toooba repository $(cat toooba-repository.txt)"
                         echo "Toooba commit $(git -C bluespec-processors/P3/Toooba rev-parse HEAD)"
                         echo "GFE commit $(git rev-parse HEAD)"
                         echo "Synthesis build $BUILD_URL"

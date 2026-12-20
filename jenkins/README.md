@@ -40,3 +40,13 @@ Both apply to every row. An unavailable pinned build fails without fallback.
 For the historical comparison use dev-nocloadtags, 8 and 662 respectively
 with the default experiment. The manifest includes the compressed kernel hash.
 Other inputs continue to follow their latest successful builds or main branches.
+
+## Building a Toooba fork
+
+To build from another Toooba fork, set `TOOOBA_REPOSITORY` to the GitHub
+`OWNER/REPO` and enter a plain branch name in `TOOOBA_BRANCH`. For a private
+repository, select a Jenkins **Username with password** credential by entering
+its ID in `TOOOBA_CREDENTIAL_ID`. Store the GitHub username as the username and
+a token with read access to that repository as the password. Leave both fields
+blank to use the public CTSRD-CHERI/Toooba repository with no token.
+The existing `branch@owner` shorthand remains available for public forks.
